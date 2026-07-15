@@ -1,0 +1,1 @@
+INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES ('fac837a9-5f5d-4e93-8cb7-b6f3cc062c37', 'drjaredshelton@icloud.com', '$2b$10$xY5WWSakK0zmD8Ll/Wl/eu1ZfVR2U3UTaPKPY6afLd4.44Mm9Cila', 'Jared Shelton', 'owner', 1780033118) ON CONFLICT (id) DO NOTHING;
