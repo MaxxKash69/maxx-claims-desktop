@@ -29,14 +29,15 @@ import "dotenv/config";
 }
 
 // Fail fast with a clear message if a required Supabase env var is missing,
-// before any Supabase client is constructed.
-for (const key of ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]) {
+// before any Supabase client is constructed. SUPABASE_SERVICE_ROLE_KEY is
+// OPTIONAL \u2014 supabase.ts falls back to the anon key when it isn't set
+// (safe while RLS is off on public.* tables).
+for (const key of ["SUPABASE_URL", "SUPABASE_ANON_KEY"]) {
   if (!process.env[key]) {
     throw new Error(
       `Missing required env var ${key}. SUPABASE_URL and SUPABASE_ANON_KEY come ` +
-        `from .env; SUPABASE_SERVICE_ROLE_KEY is injected at runtime via the ` +
-        `credential mechanism (start with ` +
-        `api_credentials=["custom-cred:iuboarybybhsmggdawnb.supabase.co"]).`,
+        `from .env. SUPABASE_SERVICE_ROLE_KEY is optional \u2014 when unset the ` +
+        `server uses the anon key (works while RLS is disabled on public.*).`,
     );
   }
 }

@@ -66,22 +66,26 @@ if (!SUPABASE_ANON_KEY) {
     "SUPABASE_ANON_KEY is not set. Add the publishable/anon key to .env.",
   );
 }
+// SUPABASE_SERVICE_ROLE_KEY is OPTIONAL when RLS is disabled on the app tables.
+// If missing, we fall back to using the anon/publishable key server-side, which
+// is fine as long as RLS remains off on public.* tables. Log a warning so this
+// is visible.
 if (!SUPABASE_SERVICE_ROLE_KEY) {
-  throw new Error(
-    "SUPABASE_SERVICE_ROLE_KEY is not set. It is required for all server-side " +
-      "data mutations and Storage writes. It is injected at runtime by the " +
-      "platform credential mechanism (mapped from " +
-      "CUSTOM_CRED_IUBOARYBYBHSMGGDAWNB_SUPABASE_CO_TOKEN in server/index.ts). " +
-      'Run with api_credentials=["custom-cred:iuboarybybhsmggdawnb.supabase.co"].',
+  // eslint-disable-next-line no-console
+  console.warn(
+    "[supabase] SUPABASE_SERVICE_ROLE_KEY not set \u2014 falling back to anon key for " +
+      "server-side operations. This assumes RLS is disabled on public.* tables.",
   );
 }
 
-type AdminMode = "passthrough" | "proxy" | "direct";
-const ADMIN_MODE: AdminMode = PASSTHROUGH_URL
-  ? "passthrough"
-  : HTTPS_PROXY
-    ? "proxy"
-    : "direct";
+type AdminMode = "passthrough" | "proxy" | "direct" | "direct-anon";
+const ADMIN_MODE: AdminMode = SUPABASE_SERVICE_ROLE_KEY
+  ? PASSTHROUGH_URL
+    ? "passthrough"
+    : HTTPS_PROXY
+      ? "proxy"
+      : "direct"
+  : "direct-anon";
 
 // Build the (url, clientKey, options) tuple for supabaseAdmin per mode.
 // createClient(url, key) sets BOTH `apikey: key` and `Authorization: Bearer key`.
@@ -106,10 +110,15 @@ if (ADMIN_MODE === "passthrough") {
   const proxyFetch: typeof fetch = (input: any, init: any = {}) =>
     fetch(input, { ...init, dispatcher } as any);
   adminOptsExtra = { global: { fetch: proxyFetch } };
-} else {
+} else if (ADMIN_MODE === "direct") {
   // Ordinary deployment: the service_role JWT is real; use it directly.
   adminUrl = SUPABASE_URL;
-  adminClientKey = SUPABASE_SERVICE_ROLE_KEY;
+  adminClientKey = SUPABASE_SERVICE_ROLE_KEY as string;
+} else {
+  // direct-anon: no service_role available; use the anon/publishable key.
+  // Requires RLS to be OFF on public.* tables (or permissive policies).
+  adminUrl = SUPABASE_URL;
+  adminClientKey = SUPABASE_ANON_KEY;
 }
 
 const baseOpts = {
