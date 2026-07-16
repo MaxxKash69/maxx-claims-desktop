@@ -1,175 +1,169 @@
-import {
-  pgTable,
-  text,
-  bigint,
-  doublePrecision,
-  boolean,
-} from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
+// ============================================================================
+// Shared data model — plain TypeScript types + Zod schemas.
+//
+// The app talks to Supabase via PostgREST (@supabase/supabase-js). There is no
+// ORM. The DATABASE columns are snake_case (password_hash, created_at, claim_id,
+// storage_path, ...). The APPLICATION types below are camelCase — the DB layer
+// (server/storage.ts) maps between the two at the query boundary so every
+// consumer (routes, claim_defense, the React client) keeps using camelCase and
+// no other file needs to change.
+//
+// Timestamps are epoch seconds (Date.now()/1000|0) stored as bigint/number.
+// JSON columns (dispute_matrix_json, ...) are TEXT — callers JSON.stringify on
+// write and JSON.parse on read.
+// ============================================================================
 import { z } from "zod";
 
-// NOTE: This app stores epoch-second timestamps (Date.now()/1000|0) as integers.
-// Postgres has no unsigned 32-bit int, so we use bigint({ mode: "number" }) which
-// maps to JS `number` and comfortably holds epoch seconds. `doublePrecision`
-// mirrors the previous SQLite `real` columns (float8). Booleans use the native
-// Postgres `boolean` type (the old SQLite "integer boolean" hack is gone).
+const epoch = () => z.number().int();
 
-// Epoch-second integer timestamps. bigint({mode:'number'}) maps to JS number and
-// holds epoch seconds comfortably (Postgres has no unsigned 32-bit int).
-const epoch = (col: string) => bigint(col, { mode: "number" });
-
-export const users = pgTable("users", {
-  id: text("id").primaryKey(),
-  email: text("email").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
-  name: text("name").notNull(),
-  role: text("role").notNull(), // 'owner' | 'crew' | 'adjuster'
-  createdAt: epoch("created_at").notNull(),
+// ===== USERS =====
+export const userSchema = z.object({
+  id: z.string(),
+  email: z.string().email(),
+  passwordHash: z.string(),
+  name: z.string(),
+  role: z.string(), // 'owner' | 'crew' | 'adjuster'
+  createdAt: epoch(),
 });
+export type User = z.infer<typeof userSchema>;
+export type PublicUser = Omit<User, "passwordHash">;
 
-export const sessions = pgTable("sessions", {
-  id: text("id").primaryKey(),
-  userId: text("user_id").notNull(),
-  token: text("token").notNull().unique(),
-  expiresAt: epoch("expires_at").notNull(),
+// Insert payload for a user (server sets id/createdAt; password gets hashed).
+export const insertUserSchema = userSchema
+  .omit({ id: true, createdAt: true, passwordHash: true })
+  .extend({ password: z.string().min(6) });
+export type InsertUser = z.infer<typeof insertUserSchema>;
+
+// ===== SESSIONS =====
+export const sessionSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  token: z.string(),
+  expiresAt: epoch(),
 });
+export type Session = z.infer<typeof sessionSchema>;
 
-export const claims = pgTable("claims", {
-  id: text("id").primaryKey(),
+// ===== CLAIMS =====
+export const claimSchema = z.object({
+  id: z.string(),
   // identity
-  insuredName: text("insured_name").notNull(),
-  carrier: text("carrier").notNull(),
-  claimNumber: text("claim_number"),
-  policyNumber: text("policy_number"),
-  adjusterName: text("adjuster_name"),
-  adjusterEmail: text("adjuster_email"),
-  adjusterPhone: text("adjuster_phone"),
+  insuredName: z.string(),
+  carrier: z.string(),
+  claimNumber: z.string().nullable().optional(),
+  policyNumber: z.string().nullable().optional(),
+  adjusterName: z.string().nullable().optional(),
+  adjusterEmail: z.string().nullable().optional(),
+  adjusterPhone: z.string().nullable().optional(),
   // property
-  propertyAddress: text("property_address").notNull(),
-  propertyCity: text("property_city"),
-  propertyState: text("property_state"),
-  propertyZip: text("property_zip"),
-  latitude: doublePrecision("latitude"),
-  longitude: doublePrecision("longitude"),
+  propertyAddress: z.string(),
+  propertyCity: z.string().nullable().optional(),
+  propertyState: z.string().nullable().optional(),
+  propertyZip: z.string().nullable().optional(),
+  latitude: z.number().nullable().optional(),
+  longitude: z.number().nullable().optional(),
   // loss
-  dateOfLoss: text("date_of_loss"),
-  typeOfLoss: text("type_of_loss"),
+  dateOfLoss: z.string().nullable().optional(),
+  typeOfLoss: z.string().nullable().optional(),
   // financials
-  carrierRcv: doublePrecision("carrier_rcv"),
-  carrierAcv: doublePrecision("carrier_acv"),
-  deductible: doublePrecision("deductible"),
-  netClaim: doublePrecision("net_claim"),
-  revisedRcv: doublePrecision("revised_rcv"),
-  additionalRecovery: doublePrecision("additional_recovery"),
-  status: text("status").notNull(), // see status set
+  carrierRcv: z.number().nullable().optional(),
+  carrierAcv: z.number().nullable().optional(),
+  deductible: z.number().nullable().optional(),
+  netClaim: z.number().nullable().optional(),
+  revisedRcv: z.number().nullable().optional(),
+  additionalRecovery: z.number().nullable().optional(),
+  status: z.string(),
   // files
-  adjusterReportPath: text("adjuster_report_path"),
-  supplementPdfPath: text("supplement_pdf_path"),
+  adjusterReportPath: z.string().nullable().optional(),
+  supplementPdfPath: z.string().nullable().optional(),
   // meta
-  createdBy: text("created_by"),
-  createdAt: epoch("created_at").notNull(),
-  updatedAt: epoch("updated_at").notNull(),
-  notes: text("notes"),
+  createdBy: z.string().nullable().optional(),
+  createdAt: epoch(),
+  updatedAt: epoch(),
+  notes: z.string().nullable().optional(),
 });
+export type Claim = z.infer<typeof claimSchema>;
 
-export const photos = pgTable("photos", {
-  id: text("id").primaryKey(),
-  claimId: text("claim_id").notNull(),
-  filename: text("filename").notNull(),
-  originalName: text("original_name"),
-  caption: text("caption"),
-  category: text("category"), // 'damage' | 'overview' | 'evidence' | 'measurement' | 'other'
-  takenAt: epoch("taken_at"),
-  uploadedBy: text("uploaded_by"),
-  uploadedAt: epoch("uploaded_at").notNull(),
-  latitude: doublePrecision("latitude"),
-  longitude: doublePrecision("longitude"),
-  // Supabase Storage object key inside the `claim-photos` bucket.
-  storagePath: text("storage_path"),
-});
-
-export const settings = pgTable("settings", {
-  key: text("key").primaryKey(),
-  value: text("value").notNull(),
-});
-
-// ===== CLAIM DEFENSE =====
-export const claimDefensePackages = pgTable("claim_defense_packages", {
-  id: text("id").primaryKey(),
-  claimId: text("claim_id"), // nullable
-  status: text("status").notNull(), // 'draft' | 'generating' | 'complete' | 'failed'
-  qcPassed: boolean("qc_passed").notNull().default(false),
-  createdBy: text("created_by"),
-  createdAt: epoch("created_at").notNull(),
-  executiveSummary: text("executive_summary"),
-  disputeMatrixJson: text("dispute_matrix_json"),
-  varianceReportJson: text("variance_report_json"),
-  qcAuditJson: text("qc_audit_json"),
-});
-
-export const claimDefenseDocuments = pgTable("claim_defense_documents", {
-  id: text("id").primaryKey(),
-  packageId: text("package_id").notNull(),
-  kind: text("kind").notNull(), // see DEFENSE_DOC_KINDS
-  filename: text("filename").notNull(),
-  originalName: text("original_name"),
-  mimeType: text("mime_type"),
-  filePath: text("file_path").notNull(),
-  ocrText: text("ocr_text"),
-  side: text("side"), // 'carrier' | 'contractor'
-  uploadedAt: epoch("uploaded_at").notNull(),
-  // Supabase Storage object key inside the `claim-defense-docs` bucket.
-  storagePath: text("storage_path"),
-});
-
-export const claimDefenseOutputs = pgTable("claim_defense_outputs", {
-  id: text("id").primaryKey(),
-  packageId: text("package_id").notNull(),
-  reportKind: text("report_kind").notNull(), // see DEFENSE_REPORT_KINDS
-  filePath: text("file_path").notNull(),
-  createdAt: epoch("created_at").notNull(),
-  // Supabase Storage object key inside the `claim-defense-outputs` bucket.
-  storagePath: text("storage_path"),
-});
-
-// Insert schemas
-export const insertUserSchema = createInsertSchema(users).omit({
-  id: true,
-  createdAt: true,
-  passwordHash: true,
-}).extend({
-  password: z.string().min(6),
-});
-
-export const insertClaimSchema = createInsertSchema(claims).omit({
+export const insertClaimSchema = claimSchema.omit({
   id: true,
   createdAt: true,
   updatedAt: true,
 });
+export type InsertClaim = z.infer<typeof insertClaimSchema>;
 
-export const insertPhotoSchema = createInsertSchema(photos).omit({
+// ===== PHOTOS =====
+export const photoSchema = z.object({
+  id: z.string(),
+  claimId: z.string(),
+  filename: z.string(),
+  originalName: z.string().nullable().optional(),
+  caption: z.string().nullable().optional(),
+  category: z.string().nullable().optional(), // damage|overview|evidence|measurement|other
+  takenAt: epoch().nullable().optional(),
+  uploadedBy: z.string().nullable().optional(),
+  uploadedAt: epoch(),
+  latitude: z.number().nullable().optional(),
+  longitude: z.number().nullable().optional(),
+  // Supabase Storage object key inside the `claim-photos` bucket.
+  storagePath: z.string().nullable().optional(),
+});
+export type Photo = z.infer<typeof photoSchema>;
+
+export const insertPhotoSchema = photoSchema.omit({
   id: true,
   uploadedAt: true,
 });
-
-// Types
-export type User = typeof users.$inferSelect;
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type PublicUser = Omit<User, "passwordHash">;
-
-export type Claim = typeof claims.$inferSelect;
-export type InsertClaim = z.infer<typeof insertClaimSchema>;
-
-export type Photo = typeof photos.$inferSelect;
 export type InsertPhoto = z.infer<typeof insertPhotoSchema>;
 
-export type Session = typeof sessions.$inferSelect;
-export type Setting = typeof settings.$inferSelect;
+// ===== SETTINGS =====
+export const settingSchema = z.object({
+  key: z.string(),
+  value: z.string(),
+});
+export type Setting = z.infer<typeof settingSchema>;
 
-export type ClaimDefensePackage = typeof claimDefensePackages.$inferSelect;
-export type ClaimDefenseDocument = typeof claimDefenseDocuments.$inferSelect;
-export type ClaimDefenseOutput = typeof claimDefenseOutputs.$inferSelect;
+// ===== CLAIM DEFENSE =====
+export const claimDefensePackageSchema = z.object({
+  id: z.string(),
+  claimId: z.string().nullable().optional(),
+  status: z.string(), // draft|generating|complete|failed
+  qcPassed: z.boolean(),
+  createdBy: z.string().nullable().optional(),
+  createdAt: epoch(),
+  executiveSummary: z.string().nullable().optional(),
+  disputeMatrixJson: z.string().nullable().optional(),
+  varianceReportJson: z.string().nullable().optional(),
+  qcAuditJson: z.string().nullable().optional(),
+});
+export type ClaimDefensePackage = z.infer<typeof claimDefensePackageSchema>;
 
+export const claimDefenseDocumentSchema = z.object({
+  id: z.string(),
+  packageId: z.string(),
+  kind: z.string(),
+  filename: z.string(),
+  originalName: z.string().nullable().optional(),
+  mimeType: z.string().nullable().optional(),
+  filePath: z.string(),
+  ocrText: z.string().nullable().optional(),
+  side: z.string().nullable().optional(), // carrier|contractor
+  uploadedAt: epoch(),
+  // Supabase Storage object key inside the `claim-defense-docs` bucket.
+  storagePath: z.string().nullable().optional(),
+});
+export type ClaimDefenseDocument = z.infer<typeof claimDefenseDocumentSchema>;
+
+export const claimDefenseOutputSchema = z.object({
+  id: z.string(),
+  packageId: z.string(),
+  reportKind: z.string(),
+  filePath: z.string(),
+  createdAt: epoch(),
+  // Supabase Storage object key inside the `claim-defense-outputs` bucket.
+  storagePath: z.string().nullable().optional(),
+});
+export type ClaimDefenseOutput = z.infer<typeof claimDefenseOutputSchema>;
+
+// ===== ENUMS / CONSTANTS =====
 export const DEFENSE_DOC_KINDS = [
   "denial_letter",
   "partial_denial",
@@ -215,3 +209,109 @@ export const PHOTO_CATEGORIES = [
   "measurement",
   "other",
 ] as const;
+
+// ============================================================================
+// Column maps: camelCase application field <-> snake_case Postgres column.
+// Used by server/storage.ts to translate at the PostgREST boundary. Kept here
+// next to the schema so the two never drift.
+// ============================================================================
+export const COLUMN_MAPS = {
+  users: {
+    id: "id",
+    email: "email",
+    passwordHash: "password_hash",
+    name: "name",
+    role: "role",
+    createdAt: "created_at",
+  },
+  sessions: {
+    id: "id",
+    userId: "user_id",
+    token: "token",
+    expiresAt: "expires_at",
+  },
+  claims: {
+    id: "id",
+    insuredName: "insured_name",
+    carrier: "carrier",
+    claimNumber: "claim_number",
+    policyNumber: "policy_number",
+    adjusterName: "adjuster_name",
+    adjusterEmail: "adjuster_email",
+    adjusterPhone: "adjuster_phone",
+    propertyAddress: "property_address",
+    propertyCity: "property_city",
+    propertyState: "property_state",
+    propertyZip: "property_zip",
+    latitude: "latitude",
+    longitude: "longitude",
+    dateOfLoss: "date_of_loss",
+    typeOfLoss: "type_of_loss",
+    carrierRcv: "carrier_rcv",
+    carrierAcv: "carrier_acv",
+    deductible: "deductible",
+    netClaim: "net_claim",
+    revisedRcv: "revised_rcv",
+    additionalRecovery: "additional_recovery",
+    status: "status",
+    adjusterReportPath: "adjuster_report_path",
+    supplementPdfPath: "supplement_pdf_path",
+    createdBy: "created_by",
+    createdAt: "created_at",
+    updatedAt: "updated_at",
+    notes: "notes",
+  },
+  photos: {
+    id: "id",
+    claimId: "claim_id",
+    filename: "filename",
+    originalName: "original_name",
+    caption: "caption",
+    category: "category",
+    takenAt: "taken_at",
+    uploadedBy: "uploaded_by",
+    uploadedAt: "uploaded_at",
+    latitude: "latitude",
+    longitude: "longitude",
+    storagePath: "storage_path",
+  },
+  settings: {
+    key: "key",
+    value: "value",
+  },
+  claim_defense_packages: {
+    id: "id",
+    claimId: "claim_id",
+    status: "status",
+    qcPassed: "qc_passed",
+    createdBy: "created_by",
+    createdAt: "created_at",
+    executiveSummary: "executive_summary",
+    disputeMatrixJson: "dispute_matrix_json",
+    varianceReportJson: "variance_report_json",
+    qcAuditJson: "qc_audit_json",
+  },
+  claim_defense_documents: {
+    id: "id",
+    packageId: "package_id",
+    kind: "kind",
+    filename: "filename",
+    originalName: "original_name",
+    mimeType: "mime_type",
+    filePath: "file_path",
+    ocrText: "ocr_text",
+    side: "side",
+    uploadedAt: "uploaded_at",
+    storagePath: "storage_path",
+  },
+  claim_defense_outputs: {
+    id: "id",
+    packageId: "package_id",
+    reportKind: "report_kind",
+    filePath: "file_path",
+    createdAt: "created_at",
+    storagePath: "storage_path",
+  },
+} as const;
+
+export type TableName = keyof typeof COLUMN_MAPS;

@@ -1,4 +1,9 @@
-import "dotenv/config";
+// MUST be first: maps credential env vars + fails fast, before any module that
+// imports ./supabase is evaluated. ES imports are hoisted, so this side-effect
+// import (placed first) runs before the ./routes import chain pulls in supabase.
+// (See server/bootstrap-cred.ts for why an inline block here would NOT work.)
+import "./bootstrap-cred";
+
 import express, { Response, NextFunction } from 'express';
 import type { Request } from 'express';
 import { registerRoutes } from "./routes";
